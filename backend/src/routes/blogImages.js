@@ -2,11 +2,12 @@
 
 /**
  * Blog image upload — lets a super-admin/admin upload a cover image for a
- * blog post. Stored on disk under backend/uploads/blog-images/<id>.<ext> and
- * served publicly. Mirrors the unlisted-logos upload pattern.
+ * blog post. Uploaded images are stored under backend/uploads/blog-images
+ * and served publicly by filename.
  */
 const { Router } = require("express");
 const express = require("express");
+const { randomUUID } = require("node:crypto");
 const fs = require("fs");
 const path = require("path");
 const { requireAuth } = require("../auth/middleware");
@@ -35,6 +36,12 @@ function detectExt(buffer) {
     if (magic.every((b, i) => buffer[i] === b)) return ext;
   }
   return null;
+}
+
+function storeImage(stem, ext, buffer) {
+  const filename = `${stem}-${randomUUID()}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), buffer, { flag: "wx" });
+  return filename;
 }
 
 // ---------- public: serve an uploaded blog image ----------
@@ -124,7 +131,7 @@ function decodeImage(dataBase64) {
   }
   if (!buffer.length) return { error: "Missing image data." };
   if (buffer.length > 15 * 1024 * 1024) {
-    return { error: "Image must be under 15 MB." };
+    return { error: "Images must be 15 MB or smaller.", status: 413 };
   }
   const ext = detectExt(buffer);
   if (!ext) {
@@ -140,8 +147,8 @@ router.post(
   express.json({ limit: "25mb" }),
   (req, res) => {
     try {
-      const { buffer, ext, error } = decodeImage(req.body && req.body.dataBase64);
-      if (error) return res.status(400).json({ error });
+      const { buffer, ext, error, status } = decodeImage(req.body && req.body.dataBase64);
+      if (error) return res.status(status || 400).json({ error });
 
       // Keep something human-readable from the original name so the library is
       // browsable, but never trust it as a path.
@@ -152,8 +159,7 @@ router.post(
         .toLowerCase()
         .slice(0, 48) || "image";
 
-      const filename = `${MEDIA_PREFIX}${Date.now()}-${stem}.${ext}`;
-      fs.writeFileSync(path.join(UPLOAD_DIR, filename), buffer);
+      const filename = storeImage(`${MEDIA_PREFIX}${Date.now()}-${stem}`, ext, buffer);
 
       res.json({
         ok: true,
@@ -221,42 +227,12 @@ router.post(
       const item = await admin.getBlogById(id);
       if (!item) return res.status(404).json({ error: "Blog post not found." });
 
-      let dataBase64 = (req.body && req.body.dataBase64) || "";
-      const comma = dataBase64.indexOf(",");
-      if (dataBase64.startsWith("data:") && comma !== -1) {
-        dataBase64 = dataBase64.slice(comma + 1);
-      }
-      if (!dataBase64) return res.status(400).json({ error: "Missing image data." });
+      const { buffer, ext, error, status } = decodeImage(req.body && req.body.dataBase64);
+      if (error) return res.status(status || 400).json({ error });
 
-      let buffer;
-      try {
-        buffer = Buffer.from(dataBase64, "base64");
-      } catch {
-        return res.status(400).json({ error: "Invalid base64 data." });
-      }
-      if (buffer.length > 15 * 1024 * 1024) {
-        return res.status(413).json({ error: "Image must be under 15 MB." });
-      }
-
-      const ext = detectExt(buffer);
-      if (!ext) {
-        return res
-          .status(400)
-          .json({ error: "Unsupported image type. Use PNG, JPG, GIF or WebP." });
-      }
-
-      // Remove any previous image for this blog post.
-      for (const f of fs.readdirSync(UPLOAD_DIR)) {
-        if (f.startsWith(id + ".") || f.startsWith(id + "-") || f.startsWith(id + "_")) {
-          try {
-            fs.unlinkSync(path.join(UPLOAD_DIR, f));
-          } catch {}
-        }
-      }
-
-      const timestamp = Date.now();
-      const filename = `${id}-${timestamp}.${ext}`;
-      fs.writeFileSync(path.join(UPLOAD_DIR, filename), buffer);
+      // Published posts, drafts or social previews may still reference the
+      // previous file. Keep it available even if updating the post fails.
+      const filename = storeImage(id, ext, buffer);
 
       const nowIso = new Date().toISOString();
       const logo_url = `/api/blog-images/file/${filename}`;

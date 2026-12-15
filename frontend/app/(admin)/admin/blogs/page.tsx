@@ -108,6 +108,13 @@ function getTodayDateStr() {
   return `${year}-${month}-${day}`;
 }
 
+function blogSaveError(error: unknown, fallback: string) {
+  if (error instanceof Error && "status" in error && error.status === 413) {
+    return "The server could not save this article because the request is too large. Your edits are still open. Use the media picker for embedded images, or ask your site administrator to raise the request limit.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
 const blank = (): FormState => ({
   id: null,
   title: "",
@@ -429,8 +436,8 @@ export default function AdminBlogsPage() {
       setShowForm(false);
       setForm(blank());
       await reload();
-    } catch (err: any) {
-      setFormError(err?.message || "Save failed");
+    } catch (err) {
+      setFormError(blogSaveError(err, "Save failed"));
     } finally {
       setSubmitting(false);
     }
@@ -502,8 +509,8 @@ export default function AdminBlogsPage() {
       setShowForm(false);
       setForm(blank());
       await reload();
-    } catch (err: any) {
-      setFormError(err?.message || "Save as draft failed");
+    } catch (err) {
+      setFormError(blogSaveError(err, "Save as draft failed"));
     } finally {
       setSubmitting(false);
     }

@@ -37,36 +37,19 @@ export function resolveMediaUrl(url: string): string {
   return apiUrl(u.startsWith("/") ? u : `/${u}`);
 }
 
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result || ""));
-    r.onerror = () => reject(new Error("Could not read that file."));
-    r.readAsDataURL(file);
-  });
-}
-
 /** Uploads one file and returns its served URL. Shared with the cover field. */
 export async function uploadMediaFile(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error("That is not an image file.");
-  }
-  if (file.size > 15 * 1024 * 1024) {
-    throw new Error("Images must be under 15 MB.");
-  }
-  // Automatically compress and resize high-res images in browser before upload
-  // so payloads never exceed reverse proxy (Nginx) body size limits.
   const dataBase64 = await compressImageForUpload(file);
   try {
     const res = await apiPostJSON<{ ok: boolean; url: string }>(
       "/api/blog-images/media",
-      { dataBase64, filename: file.name }
+      { dataBase64, filename: file.name.slice(0, 255) }
     );
     return res.url;
   } catch (err: any) {
     if (err?.status === 413) {
       throw new Error(
-        "Image too large for the server proxy (413). Please choose a slightly smaller image or update client_max_body_size in Nginx on the VPS."
+        "The server rejected this upload because of its size. Choose a smaller image or ask your site administrator to raise the upload limit."
       );
     }
     throw err;
